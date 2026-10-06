@@ -6,7 +6,7 @@
 
 ## 每日發布
 
-GitHub Actions 每日台北時間 **22:17** 執行，也可在 Actions 手動執行。排程可能延遲。下載 Hugging Face 上次發布的資料庫，补抓中斷期間全部交易日、更新近期資料、檢查並以單一 commit 發布 `stock.db`、`manifest.json` 與資料集說明。失敗時不改動線上的上一版。
+GitHub Actions 每日台北時間 **19:00** 執行，也可在 Actions 手動執行。排程可能延遲。下載 Hugging Face 上次發布的資料庫，补抓中斷期間全部交易日、更新近期資料、檢查並以單一 commit 發布 `stock.db`、`manifest.json` 與資料集說明。失敗時不改動線上的上一版。
 
 手動執行可勾選 `validate_only`，僅測試從 Hugging Face 下載及資料驗證，適合交易日尚未收盤或初次設定時確認環境。每日排程仍會執行完整更新。
 
