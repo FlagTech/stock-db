@@ -1,0 +1,49 @@
+name: Update Taiwan stock database
+
+on:
+  schedule:
+    - cron: '17 14 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stock-db-huggingface-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: ${{ vars.HF_REPO_ID != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      HF_REPO_ID: ${{ vars.HF_REPO_ID }}
+      PYTHONUNBUFFERED: '1'
+      HF_HUB_DISABLE_PROGRESS_BARS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: '0.12.3'
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Test resume and publication safety
+        run: uv run python -m unittest discover -s tests -v
+      - name: Download, update, validate and publish
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          test -n "$HF_REPO_ID" || { echo 'Missing repository variable HF_REPO_ID'; exit 1; }
+          test -n "$HF_TOKEN" || { echo 'Missing repository secret HF_TOKEN'; exit 1; }
+          mkdir -p data/logs
+          set -o pipefail
+          uv run python -m stock_db.publish update --work data/action 2>&1 | tee data/logs/update.log
+      - name: Save update log
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: stock-db-update-log
+          path: data/logs/*.log
+          if-no-files-found: ignore
+          retention-days: 14

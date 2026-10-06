@@ -1,0 +1,36 @@
+# stock-db
+
+以證交所與公開資訊觀測站官方資料建立台股上市普通股 SQLite 資料庫。
+
+## 每日發布
+
+GitHub Actions 每日台北時間 **22:17** 執行，也可在 Actions 手動執行。排程可能延遲。下載 Hugging Face 上次發布的資料庫，补抓中斷期間全部交易日、更新近期資料、檢查並以單一 commit 發布 `stock.db`、`manifest.json` 與資料集說明。失敗時不改動線上的上一版。
+
+在 GitHub 的 Settings → Secrets and variables → Actions 設定：
+
+- Secret `HF_TOKEN`：有權寫入目標 Dataset 的 Hugging Face Token。
+- Variable `HF_REPO_ID`：例如 `kknono668/stock-db`，使用實際目標 Dataset 名稱。
+
+首次須先建立 Dataset 並上傳完整歷史快照，Action 不會從空資料庫重抓歷史。若中斷多個月，也會依抓取紀錄補齊未完成的月份與季度。
+
+```bash
+uv sync --locked
+uv run python -m stock_db.publish prepare --repo-id kknono668/stock-db --db /path/to/stock.db --end 2026-10-01
+uv run python -m stock_db.publish upload --repo-id kknono668/stock-db
+```
+
+請透過環境變數或 `hf auth login` 設定憑證，不將 token 寫入程式或版本庫。
+
+## 本機抓取
+
+```bash
+uv run stock-db build --start 2013-01-01
+uv run stock-db update
+uv run stock-db check
+```
+
+完整欄位與抓取規則見 AGENT.md。每日發布另有嚴格檢查，抓取失敗、涵蓋缺口、未完成還原價、主鍵錯誤、來源收盤價不一致與季頻加總錯誤會阻止上傳。一般 `check` 的月報／年報口徑差異與股票數量提醒會保留在日誌，不能僅以退出碼判定資料品質。
+
+網路來源封鎖、尚未出表或 GitHub runner 無法連線時，工作流程會失敗並保留上次發布，下一次補抓。不要密集重試或繞過封鎖。GitHub Hosted Runner 每次為新的環境，不將資料庫 cache 當作可靠來源。
+
+公開儲存庫的 schedule 長期無活動可能被 GitHub 停用；請定期查看 Actions 是否啟用。資料來源條件、缺值、倖存者偏誤與月報／年報口徑差異見 Hugging Face Dataset Card。
