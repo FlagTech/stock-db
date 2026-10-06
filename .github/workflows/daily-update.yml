@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '17 14 * * *'
   workflow_dispatch:
+    inputs:
+      validate_only:
+        description: 'Only verify download and database integrity (no scraping or publication)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,12 +38,15 @@ jobs:
       - name: Download, update, validate and publish
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          VALIDATE_ONLY: ${{ inputs.validate_only }}
         run: |
           test -n "$HF_REPO_ID" || { echo 'Missing repository variable HF_REPO_ID'; exit 1; }
           test -n "$HF_TOKEN" || { echo 'Missing repository secret HF_TOKEN'; exit 1; }
           mkdir -p data/logs
           set -o pipefail
-          uv run python -m stock_db.publish update --work data/action 2>&1 | tee data/logs/update.log
+          mode=update
+          if [ "$VALIDATE_ONLY" = 'true' ]; then mode=verify; fi
+          uv run python -m stock_db.publish "$mode" --work data/action 2>&1 | tee data/logs/update.log
       - name: Save update log
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

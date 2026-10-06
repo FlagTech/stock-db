@@ -176,7 +176,7 @@ def run_update(repo_id, work):
 
 def main():
     parser = argparse.ArgumentParser(description='發布 SQLite 到 Hugging Face')
-    parser.add_argument('command', choices=['prepare','upload','update'])
+    parser.add_argument('command', choices=['prepare','upload','update','verify'])
     parser.add_argument('--repo-id', default=os.environ.get('HF_REPO_ID'))
     parser.add_argument('--db', default='data/stock.db')
     parser.add_argument('--folder', default='data/release')
@@ -189,6 +189,9 @@ def main():
         prepare(args.db, args.folder, args.end, args.repo_id)
     elif args.command == 'upload':
         upload(args.repo_id, args.folder)
+    elif args.command == 'verify':
+        revision, manifest = download(args.repo_id, Path(args.work)/'stock.db')
+        print('Download and validation passed:', revision, manifest['complete_through'])
     else:
         run_update(args.repo_id, args.work)
 
