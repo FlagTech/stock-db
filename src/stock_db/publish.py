@@ -10,7 +10,7 @@ from pathlib import Path
 
 from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
 
-from . import check, cli, db, daily, exright, monthly, quarterly
+from . import check, cli, db, daily, exright, monthly, quarterly, etf_release
 from .fetch import Fetcher
 from .parse import today_taipei
 
@@ -92,6 +92,7 @@ def validate(conn, end):
         errors.append('兩來源收盤價不一致')
     if errors:
         raise ValueError('發布檢查失敗：' + '；'.join(errors))
+    etf_release.review(conn)
     return n, last
 
 
@@ -107,14 +108,28 @@ def prepare(source, folder, end, repo_id):
     with readonly(target) as conn:
         n, last = validate(conn, end)
         counts = {t: conn.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in TABLES}
+        etf = etf_release.review(conn)
+        if etf:
+            counts.update(etf['tables'])
         periods = {t: conn.execute(f'SELECT 年度,{col} FROM "{t}" ORDER BY 年度 DESC,{col} DESC LIMIT 1').fetchone()
                    for t,col in [('季頻','季度'),('月營收','月份')]}
     manifest = dict(schema_version=1, filename='stock.db', bytes=target.stat().st_size,
                     sha256=sha256(target), published_at=dt.datetime.now(dt.timezone.utc).isoformat(),
                     scope_start=START, requested_end=end, complete_days=n,
                     complete_through=last, tables=counts, latest_periods=periods)
+    if etf:
+        manifest['etf'] = etf
     (folder/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n')
     template = Path(__file__).with_name('dataset-card.md').read_text()
+    if etf:
+        template = template.replace('# 台股上市普通股 SQLite 資料庫', '# 台股普通股與 ETF SQLite 資料庫')
+        template = template.replace('不含上櫃、ETF、權證及特別股。',
+                                    '普通股不含上櫃、權證及特別股；另含上市、上櫃 ETF，涵蓋範圍與缺漏詳見下文。')
+        template += ('\n## ETF 涵蓋與缺漏\n\n'
+                     'ETF 資料日期以各表為準，普通股 complete_through 不代表 ETF 全部資料完整。'
+                     '請查閱 manifest.etf.coverage、manifest.etf.limitations 及 ETF資料缺漏、ETF配息資料狀態、ETF還原未完成。'
+                     '配息未知為 NULL，不代表零配息；只有 ETF還原價.可用=1 可供價格還原分析，該序列並非配息再投資總報酬。'
+                     '歷史 NAV 不補估值；公告時間 NULL 表示未知。\n')
     (folder/'README.md').write_text(template.replace('{{REPO_ID}}', repo_id))
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
     return manifest

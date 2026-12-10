@@ -35,6 +35,15 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(publish.sha256(self.source), before)
         self.assertEqual(m['sha256'], publish.sha256(self.root/'release/stock.db'))
         self.assertEqual(m['complete_days'], 1)
+        self.assertNotIn('etf', m)
+        self.assertEqual(set(m['tables']), set(publish.TABLES))
+
+    def test_partial_etf_payload_cannot_publish_as_stock_only(self):
+        self.conn.execute('CREATE TABLE ETF候選(代號 TEXT)')
+        self.conn.commit()
+        with self.assertRaisesRegex(ValueError, 'ETF發布缺少必要表'):
+            publish.prepare(self.source, self.root/'partial-etf-release', '2013-01-02', 'owner/test')
+        self.assertFalse((self.root/'partial-etf-release/manifest.json').exists())
 
     def test_failed_source_blocks_publication(self):
         db.log(self.conn, 'T86', '2013-01-02', '失敗')

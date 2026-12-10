@@ -4,6 +4,14 @@
 
 資料庫下載與 Colab 範例：https://huggingface.co/datasets/kknono668/stock-db
 
+## ETF 資料
+
+ETF 合併版本另含上市、上櫃及已下市商品的已取得行情、官方事件、正式淨值、折溢價與已核實還原價。這不代表所有歷史資料完整；普通股的 `complete_through` 不代表 ETF 全部表的資料日期。
+
+請查閱 `manifest.etf.coverage`、`manifest.etf.limitations` 與資料庫的 `ETF發布限制`、`ETF資料缺漏`、`ETF配息資料狀態`、`ETF還原未完成`。配息未知使用 `NULL`，不當作零；原始已知事件保留。只有 `ETF還原價.可用=1` 可供價格還原分析，該價格並非配息再投資總報酬。歷史淨值不估值，公告時間未知保持 `NULL`。首末行情觀測日不取代官方掛牌或最後交易日。
+
+每日 ETF 增量流程仍在建置；目前每日股票更新保留已合併 ETF 表，ETF 新增資料日期須另核對，不能把股票更新成功當作 ETF 同步完成。
+
 ## 每日發布
 
 GitHub Actions 每日台北時間 **19:00** 執行，也可在 Actions 手動執行。排程可能延遲。下載 Hugging Face 上次發布的資料庫，补抓中斷期間全部交易日、更新近期資料、檢查並以單一 commit 發布 `stock.db`、`manifest.json` 與資料集說明。失敗時不改動線上的上一版。
