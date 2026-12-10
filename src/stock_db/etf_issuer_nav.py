@@ -6,6 +6,13 @@ from urllib.parse import urlsplit
 from lxml import html
 
 
+# IDs explicitly exposed in the issuer's public fund catalog (2026-12-10).
+YUANTA_FUND_IDS = {'00635U':'2004','00642U':'2005','00673R':'2007',
+                   '00674R':'2008','00682U':'2009','00683L':'2010',
+                   '00684R':'2011','00706L':'2012','00707R':'2013',
+                   '00708L':'2014','00738U':'2015'}
+
+
 def yuanta_rows(page, source, code, market, acquired_at):
     parsed = urlsplit(source)
     if parsed.scheme != 'https' or parsed.netloc != 'www.yuantafunds.com' or not parsed.path.startswith('/myfund/information/'):

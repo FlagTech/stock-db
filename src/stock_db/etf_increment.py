@@ -257,15 +257,18 @@ def update(conn, end, root, fetcher=None):
     with conn:ingest_nav(conn,[r for r in rows if r[2]<=end])
     # Issuer history supplies formal futures NAVs when TDCC's export is stale.
     # Preserve existing provenance; conflicting independent values require review.
-    issuer_url='https://www.yuantafunds.com/myfund/information/2004'
-    issuer_rows=etf_issuer_nav.yuanta_rows(get_html(issuer_url,'Yuanta 00635U formal NAV','utf-8'),issuer_url,'00635U',markets['00635U'],now())
-    issuer_rows=[r for r in issuer_rows if r[2]<=end]
-    old={r[0]:r[1] for r in conn.execute('SELECT 淨值日,每單位淨值 FROM ETF正式淨值 WHERE 代號=? AND 幣別=?',('00635U','TWD'))}
-    if any(r[2] in old and abs(old[r[2]]-r[3])>1e-9 for r in issuer_rows):
-        raise ValueError('Issuer NAV conflicts with existing independent NAV; review required')
-    with conn:ingest_nav(conn,[r for r in issuer_rows if r[2] not in old])
-    added['issuer_nav_new_rows']=sum(r[2] not in old for r in issuer_rows)
-    added['issuer_00635U_latest']=max((r[2] for r in issuer_rows),default=None)
+    added['issuer_nav_new_rows']=0
+    added['issuer_latest_observations']={}
+    for issuer_code,fund_id in sorted(etf_issuer_nav.YUANTA_FUND_IDS.items()):
+        issuer_url='https://www.yuantafunds.com/myfund/information/'+fund_id
+        issuer_rows=etf_issuer_nav.yuanta_rows(get_html(issuer_url,'Yuanta '+issuer_code+' formal NAV','utf-8'),issuer_url,issuer_code,markets[issuer_code],now())
+        issuer_rows=[r for r in issuer_rows if r[2]<=end]
+        old={r[0]:r[1] for r in conn.execute('SELECT 淨值日,每單位淨值 FROM ETF正式淨值 WHERE 代號=? AND 幣別=?',(issuer_code,'TWD'))}
+        if any(r[2] in old and abs(old[r[2]]-r[3])>1e-9 for r in issuer_rows):
+            raise ValueError(issuer_code+' issuer NAV conflicts with existing independent NAV; review required')
+        with conn:ingest_nav(conn,[r for r in issuer_rows if r[2] not in old])
+        added['issuer_nav_new_rows']+=sum(r[2] not in old for r in issuer_rows)
+        added['issuer_latest_observations'][issuer_code]=max((r[2] for r in issuer_rows),default=None)
     with conn:result=refresh_adjusted(conn,end,pending)
     with conn:
         conn.execute("UPDATE ETF發布限制 SET 缺漏說明=? WHERE 類別='還原價'",
