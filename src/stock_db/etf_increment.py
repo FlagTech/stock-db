@@ -64,6 +64,10 @@ def ingest_nav(conn, rows):
     for r in rows:
         code,market,day,nav,ccy=r[:5]
         valid,missing=etf_premium.premiums([r[:5]],quotes,{(code,market):observed[(code,market,day)]} if (code,market,day) in observed else {})
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ETF基本資料'").fetchone():
+            ipo=conn.execute('SELECT 掛牌日期 FROM ETF基本資料 WHERE 代號=? AND 市場=?',(code,market)).fetchone()
+            if ipo and ipo[0] and day<ipo[0]:
+                valid=[];missing=[(code,market,day,ccy,'掛牌前，不適用當日市場折溢價')]
         conn.execute('INSERT OR REPLACE INTO ETF正式淨值 VALUES(?,?,?,?,?,?,?,?,?,?)', r)
         conn.execute('DELETE FROM ETF折溢價 WHERE 代號=? AND 市場=? AND 日期=? AND 幣別=?',(code,market,day,ccy))
         conn.execute('DELETE FROM ETF折溢價缺漏 WHERE 代號=? AND 市場=? AND 日期=? AND 淨值幣別=?',(code,market,day,ccy))

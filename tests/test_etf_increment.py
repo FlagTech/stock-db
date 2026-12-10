@@ -46,6 +46,12 @@ class IncrementTests(unittest.TestCase):
         self.assertEqual(c.execute('SELECT 可用,還原收盤價 FROM ETF還原價').fetchone(),(0,None))
         self.assertIsNone(c.execute('SELECT 每單位配息 FROM ETF配息資料狀態').fetchone()[0])
 
+    def test_prelisting_nav_is_explicitly_not_a_market_price_gap(self):
+        c=self.nav_db();c.execute('CREATE TABLE ETF基本資料(代號 TEXT,市場 TEXT,掛牌日期 TEXT)')
+        c.execute("INSERT INTO ETF基本資料 VALUES('00423A','上市','2026-12-10')")
+        inc.ingest_nav(c,[('00423A','上市','2026-12-07',10,'TWD',None,None,None,'stamp','source')])
+        self.assertEqual(c.execute('SELECT 原因 FROM ETF折溢價缺漏').fetchone(),('掛牌前，不適用當日市場折溢價',))
+
     def test_stock_only_update_does_not_contact_sources(self):
         c=sqlite3.connect(':memory:');self.addCleanup(c.close)
         with tempfile.TemporaryDirectory() as folder:self.assertIsNone(inc.update(c,'2026-12-09',folder,object()))
