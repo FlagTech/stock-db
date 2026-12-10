@@ -34,7 +34,9 @@ def fubon_month_observations(page, source, code, month, acquired_at):
         cells = [' '.join(x.text_content().split()) for x in tr.xpath('./td')]
         if not cells or not re.fullmatch(r'\d{4}/\d{2}/\d{2}', cells[0]):
             continue
-        headers = [' '.join(x.text_content().split()) for x in tr.xpath('ancestor::table[1]/tr[1]/* | ancestor::table[1]/tbody/tr[1]/*')]
+        table = tr.xpath('ancestor::table[1]')[0]
+        header_cells = table.xpath('./thead/tr[1]/*') or table.xpath('./tr[1]/* | ./tbody/tr[1]/*')
+        headers = [' '.join(x.text_content().split()) for x in header_cells]
         two_columns = len(cells) == 2 and headers == ['日期', '淨值']
         three_columns = len(cells) == 3 and cells[2] == '淨值組成'
         if not (two_columns or three_columns):
