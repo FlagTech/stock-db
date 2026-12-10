@@ -48,3 +48,5 @@ uv run stock-db check
 網路來源封鎖、尚未出表或 GitHub runner 無法連線時，工作流程會失敗並保留上次發布，下一次補抓。不要密集重試或繞過封鎖。GitHub Hosted Runner 每次為新的環境，不將資料庫 cache 當作可靠來源。
 
 公開儲存庫的 schedule 長期無活動可能被 GitHub 停用；請定期查看 Actions 是否啟用。資料來源條件、缺值、倖存者偏誤與月報／年報口徑差異見 Hugging Face Dataset Card。
+
+期貨 ETF 正式淨值另支援元大官方基金頁的 00635U 歷史資料，以原始淨值日期及臺幣幣別入庫，公告時間未知保留 NULL。與既有獨立來源重疊值不符時停止發布；即時估計淨值不作正式淨值。

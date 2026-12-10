@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import etf_adjust_batch as adjust
 from . import etf_build, etf_events, etf_exright, etf_nav, etf_nav_history
-from . import etf_premium, etf_tpex, etf_tpex_events
+from . import etf_premium, etf_tpex, etf_tpex_events, etf_issuer_nav
 from .etf_lifecycle import BoundedSession
 from .etf_missing import record_unknown
 from .fetch import Fetcher
@@ -91,11 +91,14 @@ def ingest_nav(conn, rows):
     if not rows:return
     lo=min(r[2] for r in rows);hi=max(r[2] for r in rows)
     quotes=list(conn.execute("SELECT 代號,市場,日期,收盤價 FROM ETF日頻 WHERE 日期 BETWEEN ? AND ? UNION ALL SELECT 代號,'上櫃',日期,收盤價 FROM ETF上櫃日頻 WHERE 日期 BETWEEN ? AND ?",(lo,hi,lo,hi)))
+    etf_premium.premiums([],quotes,{})  # Validate all quote keys/prices once.
+    quotes_by_key = {(r[0],r[1],r[2]): r for r in quotes}
     observed={(k,m,d):ccy for k,m,d,ccy in conn.execute('SELECT 代號,市場,證據日期,幣別 FROM ETF交易幣別觀測')}
     # Currency evidence is date-specific; never extrapolate a current mapping.
     for r in rows:
         code,market,day,nav,ccy=r[:5]
-        valid,missing=etf_premium.premiums([r[:5]],quotes,{(code,market):observed[(code,market,day)]} if (code,market,day) in observed else {})
+        quote = quotes_by_key.get((code,market,day))
+        valid,missing=etf_premium.premiums([r[:5]],[quote] if quote else [],{(code,market):observed[(code,market,day)]} if (code,market,day) in observed else {})
         if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ETF基本資料'").fetchone():
             ipo=conn.execute('SELECT 掛牌日期 FROM ETF基本資料 WHERE 代號=? AND 市場=?',(code,market)).fetchone()
             if ipo and ipo[0] and day<ipo[0]:
@@ -252,6 +255,17 @@ def update(conn, end, root, fetcher=None):
     url=etf_nav.FUTURES_API_SOURCE
     rows=etf_nav.futures_api_rows(get(url,'TDCC futures NAV'),markets,now())
     with conn:ingest_nav(conn,[r for r in rows if r[2]<=end])
+    # Issuer history supplies formal futures NAVs when TDCC's export is stale.
+    # Preserve existing provenance; conflicting independent values require review.
+    issuer_url='https://www.yuantafunds.com/myfund/information/2004'
+    issuer_rows=etf_issuer_nav.yuanta_rows(get_html(issuer_url,'Yuanta 00635U formal NAV','utf-8'),issuer_url,'00635U',markets['00635U'],now())
+    issuer_rows=[r for r in issuer_rows if r[2]<=end]
+    old={r[0]:r[1] for r in conn.execute('SELECT 淨值日,每單位淨值 FROM ETF正式淨值 WHERE 代號=? AND 幣別=?',('00635U','TWD'))}
+    if any(r[2] in old and abs(old[r[2]]-r[3])>1e-9 for r in issuer_rows):
+        raise ValueError('Issuer NAV conflicts with existing independent NAV; review required')
+    with conn:ingest_nav(conn,[r for r in issuer_rows if r[2] not in old])
+    added['issuer_nav_new_rows']=sum(r[2] not in old for r in issuer_rows)
+    added['issuer_00635U_latest']=max((r[2] for r in issuer_rows),default=None)
     with conn:result=refresh_adjusted(conn,end,pending)
     with conn:
         conn.execute("UPDATE ETF發布限制 SET 缺漏說明=? WHERE 類別='還原價'",
