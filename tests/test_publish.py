@@ -94,6 +94,17 @@ class PublicationTests(unittest.TestCase):
                 publish.run_update('owner/test', self.root)
             upload.assert_not_called()
 
+    def test_etf_source_failure_aborts_combined_publication(self):
+        import shutil
+        shutil.copyfile(self.source, self.root/'stock.db')
+        with patch.object(publish, 'download', return_value=('base-sha', {})), \
+             patch.object(publish.cli, 'build'), patch.object(publish.cli, 'update'), \
+             patch('stock_db.etf_increment.update', side_effect=Blocked('ETF HTTP 429')) as update_etf, \
+             patch.object(publish, 'upload') as upload:
+            with self.assertRaises(Blocked):publish.run_update('owner/test',self.root)
+            update_etf.assert_called_once()
+            upload.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -84,7 +84,14 @@ def review(conn):
     for nav, currency in conn.execute('SELECT 每單位淨值,幣別 FROM ETF正式淨值'):
         if nav is None or not math.isfinite(nav) or nav <= 0 or not currency:
             raise ValueError('ETF正式淨值或幣別無效')
+    nav_columns = {r[1] for r in conn.execute('PRAGMA table_info(ETF正式淨值)')}
+    latest = {
+        'listed_quote': conn.execute("SELECT MAX(日期) FROM ETF日頻 WHERE 市場='上市'").fetchone()[0],
+        'otc_quote': conn.execute('SELECT MAX(日期) FROM ETF上櫃日頻').fetchone()[0],
+        'nav_observation': conn.execute('SELECT MAX(淨值日) FROM ETF正式淨值').fetchone()[0] if '淨值日' in nav_columns else None,
+    }
     return {'schema_version': 1, 'tables': counts, 'coverage': coverage,
+            'latest_observed_dates': latest,
             'completeness': '已標示缺漏' if limitations else '驗證完成',
             'limitations': limitations,
             'adjusted_price_method': '向後現金及單位數調整；非配息再投資報酬率',

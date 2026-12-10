@@ -33,9 +33,9 @@ jobs:
           version: '0.12.3'
       - name: Install locked dependencies
         run: uv sync --locked
-      - name: Test resume and publication safety
+      - name: Test stock and ETF resume and publication safety
         run: uv run python -m unittest discover -s tests -v
-      - name: Download, update, validate and publish
+      - name: Download, update stocks and ETFs, validate and publish
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           VALIDATE_ONLY: ${{ inputs.validate_only }}

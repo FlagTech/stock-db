@@ -181,6 +181,10 @@ def run_update(repo_id, work):
         cli.build(conn, fetcher, dt.date.fromisoformat(START), today,
                   {'daily', 'quarterly', 'monthly'})
         cli.update(conn, fetcher)
+        # ETF updates share this downloaded work copy and workflow concurrency;
+        # source failures abort publication of both datasets.
+        from .etf_increment import update as update_etf
+        update_etf(conn, today.isoformat(), work/'etf-increment')
         check.run(conn)  # Advisory comparisons remain in the job log.
         validate(conn, today.isoformat())
     finally:
