@@ -2,8 +2,63 @@
 import datetime as dt
 import json
 import math
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from lxml import html
+import re
+
+
+def fubon_month_observations(page, source, code, month, acquired_at):
+    """Cross-check the public monthly formal NAV table and chart, without JS.
+
+    Return currency-free observations. Currency/existence evidence must be
+    reviewed separately before these observations become formal NAV rows.
+    """
+    url = urlsplit(source)
+    if (url.scheme != 'https' or url.netloc != 'websys.fsit.com.tw'
+            or url.path != '/FubonETF/Fund/Nav.aspx'
+            or parse_qs(url.query) != {'stkId': [code]}):
+        raise ValueError('Unverified Fubon monthly NAV source')
+    acquired = dt.datetime.fromisoformat(acquired_at).date()
+    first = dt.datetime.strptime(month, '%Y%m').date()
+    if len(month) != 6 or first > acquired:
+        raise ValueError('Invalid or future query month')
+    tree = html.fromstring(page)
+    names = [' '.join(x.text_content().split()) for x in tree.xpath('//h5')]
+    if len(names) != 1 or not names[0].startswith(code + ' / '):
+        raise ValueError('Fubon fund identity mismatch')
+    selected = tree.xpath('//select[contains(@name,"ddlRange")]/option[@selected]/@value')
+    if selected != [month]:
+        raise ValueError('Fubon query month was not applied')
+    rows = {}
+    for tr in tree.xpath('//table//tr'):
+        cells = [' '.join(x.text_content().split()) for x in tr.xpath('./td')]
+        if not cells or not re.fullmatch(r'\d{4}/\d{2}/\d{2}', cells[0]):
+            continue
+        if len(cells) != 3 or cells[2] != '淨值組成':
+            raise ValueError('Fubon formal NAV row schema changed')
+        day = dt.datetime.strptime(cells[0], '%Y/%m/%d').date()
+        value = float(cells[1])
+        if (day.strftime('%Y%m') != month or day > acquired
+                or not math.isfinite(value) or value <= 0 or day in rows):
+            raise ValueError('Invalid, duplicate or out-of-range Fubon NAV')
+        rows[day] = value
+    scripts = tree.xpath('//script[not(@src)]/text()')
+    charts = [v for script in scripts for v in re.findall(r"var PermStr\s*=\s*'([^']*)'", script)]
+    if len(charts) != 1 or not rows:
+        raise ValueError('Fubon formal NAV table/chart missing')
+    values = charts[0].split(',')
+    if len(values) % 4:
+        raise ValueError('Fubon chart schema changed')
+    chart = {}
+    for i in range(0, len(values), 4):
+        day = dt.date(*map(int, values[i:i+3]))
+        value = float(values[i+3])
+        if day in chart or not math.isfinite(value) or value <= 0:
+            raise ValueError('Invalid or duplicate Fubon chart NAV')
+        chart[day] = value
+    if rows.keys() != chart.keys() or any(abs(value-chart[day]) > 1e-8 for day,value in rows.items()):
+        raise ValueError('Fubon formal NAV table/chart conflict')
+    return [(code, day.isoformat(), rows[day]) for day in sorted(rows)]
 
 
 # IDs explicitly exposed in the issuer's public fund catalog (2026-12-10).
