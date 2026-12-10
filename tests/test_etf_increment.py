@@ -52,6 +52,20 @@ class IncrementTests(unittest.TestCase):
         inc.ingest_nav(c,[('00423A','上市','2026-12-07',10,'TWD',None,None,None,'stamp','source')])
         self.assertEqual(c.execute('SELECT 原因 FROM ETF折溢價缺漏').fetchone(),('掛牌前，不適用當日市場折溢價',))
 
+    def test_zero_trade_reason_requires_explicit_zero_volume_and_amount(self):
+        c=self.nav_db()
+        c.execute('ALTER TABLE ETF日頻 ADD COLUMN 成交單位數 INTEGER')
+        c.execute('ALTER TABLE ETF日頻 ADD COLUMN 成交金額 INTEGER')
+        for code,volume,amount in [('0050',0,0),('0051',None,0),('0052',10,100)]:
+            c.execute('INSERT INTO ETF日頻 VALUES(?,?,?,?,?,?)',(code,'上市','2026-12-09',None,volume,amount))
+            inc.ingest_nav(c,[(code,'上市','2026-12-09',10,'TWD',None,None,None,'stamp','source')])
+        self.assertEqual(inc.classify_no_trade_nav(c),1)
+        reasons=dict(c.execute('SELECT 代號,原因 FROM ETF折溢價缺漏'))
+        self.assertIn('成交量及金額為0',reasons['0050'])
+        self.assertEqual(reasons['0051'],reasons['0052'])
+        self.assertEqual(c.execute('SELECT COUNT(*) FROM ETF折溢價').fetchone()[0],0)
+        self.assertEqual(inc.classify_no_trade_nav(c),0)
+
     def test_stock_only_update_does_not_contact_sources(self):
         c=sqlite3.connect(':memory:');self.addCleanup(c.close)
         with tempfile.TemporaryDirectory() as folder:self.assertIsNone(inc.update(c,'2026-12-09',folder,object()))

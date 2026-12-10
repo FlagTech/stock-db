@@ -110,6 +110,29 @@ def ingest_nav(conn, rows):
         conn.executemany('INSERT INTO ETF折溢價缺漏 VALUES(?,?,?,?,?)',missing)
 
 
+def classify_no_trade_nav(conn):
+    """Separate official zero-trade quotes from absent source observations.
+
+    A NULL volume is unknown. Require both explicitly reported volume and amount
+    to be zero, and never override prelisting or currency limitations.
+    """
+    count=0
+    for table,market,volume,amount in [('ETF日頻','上市','成交單位數','成交金額'),
+                                      ('ETF上櫃日頻','上櫃','成交量原值','成交金額原值')]:
+        columns={r[1] for r in conn.execute(f'PRAGMA table_info({table})')}
+        if not {volume,amount,'收盤價'}.issubset(columns):
+            continue
+        market_clause='AND q.市場=d.市場' if '市場' in columns else ''
+        cursor=conn.execute(f"""UPDATE ETF折溢價缺漏 AS d SET 原因=?
+            WHERE d.市場=? AND d.原因='無當日有值收盤價；未沿用前次價格'
+            AND EXISTS(SELECT 1 FROM {table} q WHERE q.代號=d.代號
+                       AND q.日期=d.日期 {market_clause} AND q.收盤價 IS NULL
+                       AND q.{volume}=0 AND q.{amount}=0)""",
+            ('官方行情成交量及金額為0、無收盤價，不計算當日折溢價',market))
+        count+=cursor.rowcount
+    return count
+
+
 def refresh_adjusted(conn, end, extra_pending=()):
     calendar={r[0] for r in conn.execute('SELECT 日期 FROM 交易日 WHERE 日期<=?',(end,))}
     blocked={(k,m) for k,m in conn.execute('SELECT 代號,市場 FROM ETF還原未完成')} | set(extra_pending)
@@ -269,6 +292,7 @@ def update(conn, end, root, fetcher=None):
         with conn:ingest_nav(conn,[r for r in issuer_rows if r[2] not in old])
         added['issuer_nav_new_rows']+=sum(r[2] not in old for r in issuer_rows)
         added['issuer_latest_observations'][issuer_code]=max((r[2] for r in issuer_rows),default=None)
+    with conn:added['zero_trade_nav_classified']=classify_no_trade_nav(conn)
     with conn:result=refresh_adjusted(conn,end,pending)
     with conn:
         conn.execute("UPDATE ETF發布限制 SET 缺漏說明=? WHERE 類別='還原價'",
