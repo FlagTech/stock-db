@@ -34,7 +34,10 @@ def fubon_month_observations(page, source, code, month, acquired_at):
         cells = [' '.join(x.text_content().split()) for x in tr.xpath('./td')]
         if not cells or not re.fullmatch(r'\d{4}/\d{2}/\d{2}', cells[0]):
             continue
-        if len(cells) != 3 or cells[2] != '淨值組成':
+        headers = [' '.join(x.text_content().split()) for x in tr.xpath('ancestor::table[1]/tr[1]/* | ancestor::table[1]/tbody/tr[1]/*')]
+        two_columns = len(cells) == 2 and headers == ['日期', '淨值']
+        three_columns = len(cells) == 3 and cells[2] == '淨值組成'
+        if not (two_columns or three_columns):
             raise ValueError('Fubon formal NAV row schema changed')
         day = dt.datetime.strptime(cells[0], '%Y/%m/%d').date()
         value = float(cells[1])

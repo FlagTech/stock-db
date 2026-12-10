@@ -43,3 +43,15 @@ class FubonMonthlyNavTest(unittest.TestCase):
                      self.page().replace('30.00</td>', 'nan</td>')]:
             with self.subTest(page=page), self.assertRaises(ValueError):
                 self.parse(page)
+
+    def test_two_column_formal_nav_requires_explicit_headers(self):
+        page = self.page().replace('<table>', '<table><tr><td>日期</td><td>淨值</td></tr>').replace('<td>淨值組成</td>', '')
+        self.assertEqual(self.parse(page), [('006208', '2012-06-22', 30.0)])
+        for bad in [page.replace('>淨值<', '>估計淨值<'), page.replace('<tr><td>日期</td><td>淨值</td></tr>', '')]:
+            with self.subTest(page=bad), self.assertRaises(ValueError):
+                self.parse(bad)
+
+    def test_two_column_table_still_rejects_chart_conflict(self):
+        page = self.page().replace('<table>', '<table><tr><td>日期</td><td>淨值</td></tr>').replace('<td>淨值組成</td>', '').replace('30.000000', '31.000000')
+        with self.assertRaises(ValueError):
+            self.parse(page)
