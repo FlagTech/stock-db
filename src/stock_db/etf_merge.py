@@ -15,7 +15,7 @@ def merge(stock, etf, output):
         if src.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
             raise ValueError('ETF資料庫完整性錯誤')
         review(src)
-    with sqlite3.connect(stock.as_uri()+'?mode=ro', uri=True) as original, sqlite3.connect(output) as dst:
+    with sqlite3.connect(stock.as_uri()+'?mode=ro', uri=True) as original, sqlite3.connect(output.as_uri(), uri=True) as dst:
         original.backup(dst)
         dst.execute('ATTACH DATABASE ? AS etf', (etf.as_uri()+'?mode=ro',))
         definitions = dst.execute("SELECT name,sql FROM etf.sqlite_master WHERE type='table' AND name LIKE 'ETF%' ORDER BY name").fetchall()
