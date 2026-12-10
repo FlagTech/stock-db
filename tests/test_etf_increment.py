@@ -75,3 +75,36 @@ class IncrementTests(unittest.TestCase):
         with self.assertRaises(ValueError):inc.listed_rows(data,'2026-12-10',{'0050'},'url')
         data['tables'][0]['data'][0][1]='200'
         with self.assertRaises(ValueError):inc.listed_rows(data,'2026-12-09',{'0050'},'url')
+
+    def test_withdrawal_range_never_treats_other_years_as_cancelled(self):
+        old=[('0050','2025-12-01',1),('0050','2026-01-01',1),('0050','2026-02-01',2)]
+        current=[('0050','2026-01-01',1.5)]
+        self.assertEqual(inc.withdrawn_events(old,current,'2026-01-01','2026-12-09'),[old[2]])
+        self.assertEqual(inc.withdrawn_events(old,old,'2026-01-01','2026-12-09'),[])
+        with self.assertRaises(ValueError):inc.withdrawn_events(old,current+current,'2026-01-01','2026-12-09')
+
+    def test_withdrawn_event_quarantine_revokes_derived_price_without_deleting_raw(self):
+        c=self.nav_db();c.executescript('''
+        CREATE TABLE ETF還原價(代號 TEXT,市場 TEXT,日期 TEXT,累積還原因子 REAL,還原收盤價 REAL,可用 INTEGER);
+        CREATE TABLE ETF還原涵蓋(代號 TEXT,市場 TEXT,狀態 TEXT);
+        CREATE TABLE ETF還原未完成(代號 TEXT,市場 TEXT,原因 TEXT,檢查時間 TEXT,PRIMARY KEY(代號,市場));
+        CREATE TABLE ETF資料缺漏(代號 TEXT,市場 TEXT,首筆行情日 TEXT,末筆行情日 TEXT,官方最後交易日 TEXT,原因 TEXT,還原價可用 INTEGER,PRIMARY KEY(代號,市場));
+        CREATE TABLE ETF增量待核實(代號 TEXT,市場 TEXT,日期 TEXT,原因 TEXT,原始內容 TEXT,PRIMARY KEY(代號,市場,日期,原因));
+        CREATE TABLE ETF配息(代號 TEXT,除息日 TEXT,每單位配息 REAL);
+        INSERT INTO ETF配息 VALUES('0050','2026-12-01',1);
+        INSERT INTO ETF日頻 VALUES('0050','上市','2026-12-09',100);
+        INSERT INTO ETF還原價 VALUES('0050','上市','2026-12-09',1,100,1);''')
+        pending=inc.quarantine_withdrawals(c,[('0050','2026-12-01')],[], '2026-01-01','2026-12-09','上市','official')
+        self.assertEqual(pending,{('0050','上市')})
+        self.assertEqual(c.execute('SELECT 每單位配息 FROM ETF配息').fetchone(),(1.0,))
+        self.assertEqual(c.execute('SELECT 可用,還原收盤價 FROM ETF還原價').fetchone(),(0,None))
+        self.assertEqual(c.execute('SELECT COUNT(*) FROM ETF增量待核實').fetchone(),(1,))
+
+    def test_cash_query_includes_previous_announcement_year_for_january_exdate(self):
+        from stock_db.etf_events import dividend_rows
+        self.assertIn('startDate=2013&endDate=2026',inc.listed_cash_url('2026-12-09'))
+        data={'status':'ok','fields':['證券代號','證券簡稱','除息交易日'],
+              'data':[['00939','ETF','115年01月02日','115年01月10日','115年01月26日','0.072','公告',114]]}
+        rows=dividend_rows(data,'2026-01-01','2026-12-09','official')
+        self.assertEqual(rows[0][:2],('00939','2026-01-02'))
+        self.assertEqual(inc.withdrawn_events([rows[0]],rows,'2026-01-01','2026-12-09'),[])

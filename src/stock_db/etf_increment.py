@@ -18,6 +18,38 @@ def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
+def listed_cash_url(end):
+    # Endpoint bounds refer to 公告年度, not the ex-distribution year.
+    # A January ex-date may have been announced in the preceding year.
+    year=dt.date.fromisoformat(end).year
+    return f'https://www.twse.com.tw/rwd/zh/ETF/etfDiv?startDate=2013&endDate={year}&response=json'
+
+
+def withdrawn_events(previous, current, start, end):
+    """Compare only a complete report's explicit requested date range.
+
+    Retain old raw events as evidence, but require review before using an event
+    that disappeared from an official snapshot. A changed amount with the same
+    key is handled by the independent cash-source and factor validation.
+    """
+    old={tuple(r[:2]):r for r in previous if start<=r[1]<=end}
+    new={tuple(r[:2]):r for r in current if start<=r[1]<=end}
+    if len(new)!=len([r for r in current if start<=r[1]<=end]):
+        raise ValueError('Duplicate events in official snapshot')
+    return [old[key] for key in sorted(old.keys()-new.keys())]
+
+
+def quarantine_withdrawals(conn, previous, current, start, end, market, source):
+    pending=set()
+    for row in withdrawn_events(previous,current,start,end):
+        code,day=row[:2];reason='官方完整範圍報表已無此事件，保留原始紀錄待核實'
+        conn.execute('INSERT OR REPLACE INTO ETF增量待核實 VALUES(?,?,?,?,?)',
+                     (code,market,day,reason,json.dumps({'source':source,'previous':row},ensure_ascii=False)))
+        invalidate(conn,code,market,reason)
+        pending.add((code,market))
+    return pending
+
+
 def invalidate(conn, code, market, reason):
     """Keep raw observations; never leave stale derived values usable."""
     conn.execute('UPDATE ETF還原價 SET 可用=0,還原收盤價=NULL WHERE 代號=? AND 市場=?', (code,market))
@@ -149,6 +181,7 @@ def update(conn, end, root, fetcher=None):
     end=dt.date.fromisoformat(end).isoformat()
     days=[r[0] for r in conn.execute('SELECT 日期 FROM 交易日 WHERE 日期<=? ORDER BY 日期',(end,))]
     added={'listed':0,'otc':0,'nav_observations':0}
+    pending=set()
     for source,market in [('TWSE_ETF_HISTORY','上市'),('TPEX_ETF_HISTORICAL','上櫃')]:
         done={r[0] for r in conn.execute('SELECT 日期 FROM ETF抓取紀錄 WHERE 來源=?',(source,))}
         if not done:raise ValueError('ETF增量需要既有歷史基準')
@@ -163,19 +196,25 @@ def update(conn, end, root, fetcher=None):
             added['listed' if market=='上市' else 'otc']+=len(rows)
     # Re-read current-year cash events, retaining previous years and raw revisions.
     start=end[:4]+'-01-01';compact=lambda s:s.replace('-','');slash=lambda s:s.replace('-','/')
-    url=f'https://www.twse.com.tw/rwd/zh/ETF/etfDiv?startDate={end[:4]}&endDate={end[:4]}&response=json'
+    url=listed_cash_url(end)
     listed=etf_events.dividend_rows(get(url,'ETF listed cash'),start,end,url)
+    with conn:
+        pending |= quarantine_withdrawals(conn,list(conn.execute('SELECT 代號,除息日 FROM ETF配息')),listed,start,end,'上市',url)
     url='https://info.tpex.org.tw/api/etfExDiv';otc,excluded=etf_tpex_events.dividend_rows(get(url,'ETF OTC cash'),start,end,url)
     with conn:
+        pending |= quarantine_withdrawals(conn,list(conn.execute('SELECT 代號,除息日 FROM ETF上櫃配息')),otc,start,end,'上櫃',url)
         conn.executemany('INSERT OR REPLACE INTO ETF配息 VALUES(?,?,?,?,?,?)',listed)
         conn.executemany('INSERT OR REPLACE INTO ETF上櫃配息 VALUES(?,?,?,?,?,?)',otc)
     url=f'https://www.twse.com.tw/rwd/zh/exRight/TWT49U?startDate={compact(start)}&endDate={compact(end)}&response=json'
     d=get(url,'ETF listed cash reference');refs=[] if d.get('stat')=='很抱歉，沒有符合條件的資料!' else etf_exright.calculation_rows(d,start,end,codes,url)
-    with conn:conn.executemany('INSERT OR REPLACE INTO ETF除息參考價 VALUES(?,?,?,?,?,?,?)',refs)
+    with conn:
+        pending |= quarantine_withdrawals(conn,list(conn.execute('SELECT 代號,日期 FROM ETF除息參考價')),refs,start,end,'上市',url)
+        conn.executemany('INSERT OR REPLACE INTO ETF除息參考價 VALUES(?,?,?,?,?,?,?)',refs)
     url=f'https://www.tpex.org.tw/www/zh-tw/bulletin/exDailyQ?startDate={slash(start)}&endDate={slash(end)}&response=json'
     refs=etf_exright.tpex_calculation_rows(get(url,'ETF OTC cash reference'),start,end,codes,url)
-    with conn:conn.executemany('INSERT OR REPLACE INTO ETF上櫃除息參考價 VALUES(?,?,?,?,?,?,?,NULL)',refs)
-    pending=set()
+    with conn:
+        pending |= quarantine_withdrawals(conn,list(conn.execute('SELECT 代號,日期 FROM ETF上櫃除息參考價')),refs,start,end,'上櫃',url)
+        conn.executemany('INSERT OR REPLACE INTO ETF上櫃除息參考價 VALUES(?,?,?,?,?,?,?,NULL)',refs)
     url=f'https://www.twse.com.tw/rwd/zh/split/TWTCAU?startDate=20130101&endDate={compact(end)}&response=json'
     d=get(url,'ETF split report')
     if d.get('stat')!='OK' or d.get('fields',[])[:2]!=['恢復買賣日期','ETF代號']:raise ValueError('Changed ETF split report')
