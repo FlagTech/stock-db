@@ -61,3 +61,38 @@ def yuanta_rows(page, source, code, market, acquired_at):
     if not result:
         raise ValueError('Empty NAV history')
     return sorted(result.values(), key=lambda row: row[2])
+
+
+def jko_rows(detail, history, source, code, market, acquired_at):
+    """Keep the issuer's dated, unadjusted formal NAV, including split jumps."""
+    parsed = urlsplit(source)
+    if parsed.scheme != 'https' or parsed.netloc != 'www.jkoam.com' or parsed.path != '/webapi/api/Fund/GetFundNAVvsPrice':
+        raise ValueError('Unverified issuer history source')
+    dt.datetime.fromisoformat(acquired_at)
+    if detail.get('StatusCode') != 0 or history.get('StatusCode') != 0:
+        raise ValueError('Issuer response is not successful')
+    info = detail['Entries']['BasicInfo']
+    if info.get('StockNo') != code or info.get('IsETF') is not True or info.get('FundCurrencyTypeStr') != '新臺幣':
+        raise ValueError('Issuer code, ETF identity or currency mismatch')
+    fund_id = info['FundNo']
+    inception = dt.datetime.strptime(info['SetUpDt'], '%Y/%m/%d').date()
+    result = {}
+    for raw in history['Entries']['DataList']:
+        if raw.get('CFundNo') != fund_id:
+            raise ValueError('History contains another fund')
+        day = dt.datetime.strptime(raw['CDataDt'], '%Y/%m/%d').date()
+        if day < inception or day.isoformat() > acquired_at[:10]:
+            raise ValueError('NAV date outside known existence or in future')
+        value = float(raw['CNetValue'])
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError('Invalid issuer NAV')
+        # CPrice and CPremDiscount are separate observations, never substitutes
+        # for NAV. A split flag does not authorize rescaling historic NAVs.
+        row = (code, market, day.isoformat(), value, 'TWD', fund_id, None,
+               None, acquired_at, source)
+        if day in result and result[day] != row:
+            raise ValueError('Conflicting issuer NAVs')
+        result[day] = row
+    if not result:
+        raise ValueError('Empty issuer NAV history')
+    return sorted(result.values(), key=lambda row: row[2])

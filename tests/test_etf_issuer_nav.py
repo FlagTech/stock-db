@@ -25,3 +25,22 @@ class IssuerNavTest(unittest.TestCase):
         with self.assertRaises(ValueError):self.parse(value='nan')
     def test_reject_inconsistent_date(self):
         with self.assertRaises(ValueError):self.parse(formatted='2026/12/08')
+
+class JkoNavTest(unittest.TestCase):
+    def parse(self, **changes):
+        from stock_db.etf_issuer_nav import jko_rows
+        info={'StockNo':'00763U','IsETF':True,'FundCurrencyTypeStr':'新臺幣','FundNo':'51','SetUpDt':'2018/12/12'}
+        row={'CFundNo':'51','CDataDt':'2026/12/09','CNetValue':29.26,'CPrice':28.93,'FundsSplit':False}
+        info.update(changes.pop('info',{}));row.update(changes)
+        return jko_rows({'StatusCode':0,'Entries':{'BasicInfo':info}},{'StatusCode':0,'Entries':{'DataList':[row]}},'https://www.jkoam.com/webapi/api/Fund/GetFundNAVvsPrice','00763U','上市','2026-12-10T14:32:00+00:00')
+    def test_uses_nav_not_price_and_does_not_invent_publication_time(self):
+        r=self.parse(FundsSplit=True)[0]
+        self.assertEqual(r[2:5],('2026-12-09',29.26,'TWD'));self.assertIsNone(r[7])
+    def test_reject_mixed_fund(self):
+        with self.assertRaises(ValueError):self.parse(CFundNo='39')
+    def test_reject_code_mismatch(self):
+        with self.assertRaises(ValueError):self.parse(info={'StockNo':'00715L'})
+    def test_reject_preinception_date(self):
+        with self.assertRaises(ValueError):self.parse(CDataDt='2010/01/01')
+    def test_reject_nonpositive_nav(self):
+        with self.assertRaises(ValueError):self.parse(CNetValue=0)

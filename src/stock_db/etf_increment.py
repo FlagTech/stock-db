@@ -10,7 +10,7 @@ from . import etf_build, etf_events, etf_exright, etf_nav, etf_nav_history
 from . import etf_premium, etf_tpex, etf_tpex_events, etf_issuer_nav
 from .etf_lifecycle import BoundedSession
 from .etf_missing import record_unknown
-from .fetch import Fetcher
+from .fetch import Fetcher, Blocked
 from .parse import to_float, to_int, roc_date
 
 
@@ -187,8 +187,15 @@ def update(conn, end, root, fetcher=None):
     conn.commit()
     before_nav=conn.execute('SELECT COUNT(*) FROM ETF正式淨值').fetchone()[0]
     before_premiums=conn.execute('SELECT COUNT(*) FROM ETF折溢價').fetchone()[0]
-    def get(url,label):
-        data=f.get_json(url,label);body=json.dumps(data,ensure_ascii=False)
+    def get(url,label,request_body=None):
+        if request_body is None:
+            data=f.get_json(url,label)
+        else:
+            response=f.request('POST',url,label,json=request_body)
+            if response.status_code!=200:raise ValueError('Official issuer HTTP status: '+str(response.status_code))
+            try:data=response.json()
+            except ValueError:raise Blocked(label+': official JSON endpoint returned non-JSON') from None
+        body=json.dumps(data,ensure_ascii=False)
         with conn:conn.execute('INSERT INTO ETF增量來源紀錄 VALUES(?,?,?,?)',(url,now(),hashlib.sha256(body.encode()).hexdigest(),body))
         return data
     def get_html(url,label,encoding,**kwargs):
@@ -292,6 +299,19 @@ def update(conn, end, root, fetcher=None):
         with conn:ingest_nav(conn,[r for r in issuer_rows if r[2] not in old])
         added['issuer_nav_new_rows']+=sum(r[2] not in old for r in issuer_rows)
         added['issuer_latest_observations'][issuer_code]=max((r[2] for r in issuer_rows),default=None)
+    for issuer_code,fund_id in [('00763U','51'),('00715L','39')]:
+        detail_url='https://www.jkoam.com/webapi/api/Fund/GetFundDetail'
+        issuer_url='https://www.jkoam.com/webapi/api/Fund/GetFundNAVvsPrice'
+        detail=get(detail_url,'JKO '+issuer_code+' fund identity',{'FundNo':fund_id,'IsPreview':False})
+        history=get(issuer_url,'JKO '+issuer_code+' formal NAV',{'FundNo':fund_id,'IsPreview':False,'SDate':'2012-12-31T16:00:00.000Z','EDate':end+'T15:59:59.000Z','isDesc':False})
+        issuer_rows=etf_issuer_nav.jko_rows(detail,history,issuer_url,issuer_code,markets[issuer_code],now())
+        issuer_rows=[r for r in issuer_rows if r[2]<=end]
+        old={r[0]:r[1] for r in conn.execute('SELECT 淨值日,每單位淨值 FROM ETF正式淨值 WHERE 代號=? AND 幣別=?',(issuer_code,'TWD'))}
+        if any(r[2] in old and abs(old[r[2]]-r[3])>1e-9 for r in issuer_rows):
+            raise ValueError(issuer_code+' issuer NAV conflicts with independent NAV; review required')
+        with conn:ingest_nav(conn,[r for r in issuer_rows if r[2] not in old])
+        added['issuer_nav_new_rows']+=sum(r[2] not in old for r in issuer_rows)
+        added['issuer_latest_observations'][issuer_code]=max((r[2] for r in issuer_rows),default=None)
     with conn:added['zero_trade_nav_classified']=classify_no_trade_nav(conn)
     with conn:result=refresh_adjusted(conn,end,pending)
     with conn:
@@ -302,6 +322,12 @@ def update(conn, end, root, fetcher=None):
     result.update(added,through=end,checked_at=now(),nav_complete=False,all_history_complete=False,
                   new_nav_rows=after_nav-before_nav,premium_row_delta=after_premiums-before_premiums,
                   futures_api_latest_observation=max((r[2] for r in rows),default=None))
+    with conn:
+        quoted_codes=conn.execute("SELECT COUNT(*) FROM (SELECT 代號 FROM ETF日頻 UNION SELECT 代號 FROM ETF上櫃日頻)").fetchone()[0]
+        for category,table in [('上市行情','ETF日頻'),('上櫃行情','ETF上櫃日頻')]:
+            latest=conn.execute('SELECT MAX(日期) FROM '+table).fetchone()[0]
+            conn.execute('UPDATE ETF發布限制 SET 缺漏說明=? WHERE 類別=?',('官方已取得行情至'+latest+'；原始NULL與成交單位保留，不以首末觀測代替官方存續日期。',category))
+        conn.execute('UPDATE ETF發布限制 SET 缺漏說明=? WHERE 類別=?',(str(quoted_codes)+'個有行情代號；名稱及存續歷史未全面核實，00716R官方最後交易日未知，不宣稱全存續史完整。','歷史商品涵蓋'))
     with conn:
         for category,text in conn.execute("SELECT 類別,說明 FROM ETF涵蓋說明 WHERE 類別 IN ('淨值涵蓋說明','折溢價')").fetchall():
             text=re.sub(r'目前正式淨值合計\d+筆',f'目前正式淨值合計{after_nav}筆',text)
