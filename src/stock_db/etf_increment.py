@@ -95,6 +95,9 @@ def listed_rows(data, day, codes, source):
 
 def ingest_nav(conn, rows):
     """Replace a same-source revision and its derived premium together."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='ETF淨值待核實'").fetchone():
+        blocked = set(conn.execute('SELECT 代號,市場,日期,幣別 FROM ETF淨值待核實'))
+        rows = [r for r in rows if (*r[:3], r[4]) not in blocked]
     if not rows:return
     lo=min(r[2] for r in rows);hi=max(r[2] for r in rows)
     quotes=list(conn.execute("SELECT 代號,市場,日期,收盤價 FROM ETF日頻 WHERE 日期 BETWEEN ? AND ? UNION ALL SELECT 代號,'上櫃',日期,收盤價 FROM ETF上櫃日頻 WHERE 日期 BETWEEN ? AND ?",(lo,hi,lo,hi)))
@@ -304,7 +307,7 @@ def update(conn, end, root, fetcher=None):
         if any(r[2] in old and abs(old[r[2]]-r[3])>1e-9 for r in issuer_rows):
             raise ValueError(issuer_code+' issuer NAV conflicts with existing independent NAV; review required')
         with conn:ingest_nav(conn,[r for r in issuer_rows if r[2] not in old])
-        added['issuer_nav_new_rows']+=sum(r[2] not in old for r in issuer_rows)
+        added['issuer_nav_new_rows']+=conn.execute('SELECT COUNT(*) FROM ETF正式淨值 WHERE 代號=? AND 幣別=?',(issuer_code,'TWD')).fetchone()[0]-len(old)
         added['issuer_latest_observations'][issuer_code]=max((r[2] for r in issuer_rows),default=None)
     for issuer_code,fund_id in [('00763U','51'),('00715L','39')]:
         detail_url='https://www.jkoam.com/webapi/api/Fund/GetFundDetail'
@@ -317,7 +320,7 @@ def update(conn, end, root, fetcher=None):
         if any(r[2] in old and abs(old[r[2]]-r[3])>1e-9 for r in issuer_rows):
             raise ValueError(issuer_code+' issuer NAV conflicts with independent NAV; review required')
         with conn:ingest_nav(conn,[r for r in issuer_rows if r[2] not in old])
-        added['issuer_nav_new_rows']+=sum(r[2] not in old for r in issuer_rows)
+        added['issuer_nav_new_rows']+=conn.execute('SELECT COUNT(*) FROM ETF正式淨值 WHERE 代號=? AND 幣別=?',(issuer_code,'TWD')).fetchone()[0]-len(old)
         added['issuer_latest_observations'][issuer_code]=max((r[2] for r in issuer_rows),default=None)
     with conn:added['zero_trade_nav_classified']=classify_no_trade_nav(conn)
     with conn:result=refresh_adjusted(conn,end,pending)

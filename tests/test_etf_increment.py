@@ -25,6 +25,18 @@ class IncrementTests(unittest.TestCase):
         self.assertEqual(c.execute('SELECT * FROM ETF折溢價').fetchall(),[])
         self.assertEqual(c.execute('SELECT COUNT(*) FROM ETF折溢價缺漏').fetchone(),(1,))
 
+    def test_quarantined_nav_cannot_be_reintroduced_by_either_source(self):
+        c=self.nav_db()
+        c.execute('CREATE TABLE ETF淨值待核實(代號 TEXT,市場 TEXT,日期 TEXT,幣別 TEXT)')
+        c.execute("INSERT INTO ETF淨值待核實 VALUES('00715L','上市','2026-12-14','TWD')")
+        row=('00715L','上市','2026-12-14',53.62,'TWD',None,None,None,'stamp','tdcc')
+        inc.ingest_nav(c,[row])
+        inc.ingest_nav(c,[row[:3]+(53.92,)+row[4:]])
+        self.assertEqual(c.execute('SELECT count(*) FROM ETF正式淨值').fetchone()[0],0)
+        self.assertEqual(c.execute('SELECT count(*) FROM ETF折溢價').fetchone()[0],0)
+        inc.ingest_nav(c,[row[:2]+('2026-12-15',)+row[3:]])
+        self.assertEqual(c.execute('SELECT 淨值日 FROM ETF正式淨值').fetchone()[0],'2026-12-15')
+
     def test_foreign_currency_observation_does_not_extend_to_other_dates(self):
         c=self.nav_db();c.execute("INSERT INTO ETF日頻 VALUES('00625K','上市','2026-12-09',8)")
         c.execute("INSERT INTO ETF交易幣別觀測 VALUES('00625K','上市','2026-12-08','CNY')")

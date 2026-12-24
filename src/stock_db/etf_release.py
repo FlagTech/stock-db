@@ -61,6 +61,12 @@ def review(conn):
                 raise ValueError(f'{name} 主鍵重複')
     if not counts['ETF還原價'] or not counts['ETF正式淨值']:
         raise ValueError('ETF還原價或正式淨值為空')
+    if 'ETF淨值待核實' in names:
+        for table, day_col, currency_col in [('ETF正式淨值','淨值日','幣別'), ('ETF折溢價','日期','幣別')]:
+            if conn.execute(f'''SELECT 1 FROM {table} v JOIN ETF淨值待核實 q
+                ON v.代號=q.代號 AND v.市場=q.市場 AND v.{day_col}=q.日期
+                AND v.{currency_col}=q.幣別 LIMIT 1''').fetchone():
+                raise ValueError('待核實淨值不得提供正式淨值或折溢價')
     for factor, price, available in conn.execute('SELECT 累積還原因子,還原收盤價,可用 FROM ETF還原價'):
         if (factor is None or not math.isfinite(factor) or factor <= 0 or available not in (0,1)
                 or (available == 1 and price is None)
