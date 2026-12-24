@@ -4,11 +4,11 @@ import hashlib
 import json
 import re
 from pathlib import Path
+import requests
 
 from . import etf_adjust_batch as adjust
 from . import etf_build, etf_events, etf_exright, etf_nav, etf_nav_history
 from . import etf_premium, etf_tpex, etf_tpex_events, etf_issuer_nav
-from .etf_lifecycle import BoundedSession
 from .etf_missing import record_unknown
 from .fetch import Fetcher, Blocked
 from .parse import to_float, to_int, roc_date
@@ -16,6 +16,13 @@ from .parse import to_float, to_int, roc_date
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+class IncrementSession(requests.Session):
+    """Annual official reports need a longer read budget than small lookups."""
+    def request(self, method, url, **kwargs):
+        kwargs['timeout'] = (10, 60)
+        return super().request(method, url, **kwargs)
 
 
 def listed_cash_url(end):
@@ -181,7 +188,7 @@ def update(conn, end, root, fetcher=None):
         return None
     root=Path(root);root.mkdir(parents=True,exist_ok=True)
     f=fetcher or Fetcher(retries=1)
-    if fetcher is None:f.session=BoundedSession()
+    if fetcher is None:f.session=IncrementSession()
     conn.execute('CREATE TABLE IF NOT EXISTS ETF增量來源紀錄(來源 TEXT,取得時間 TEXT,SHA256 TEXT,內容 TEXT,PRIMARY KEY(來源,取得時間))')
     conn.execute('CREATE TABLE IF NOT EXISTS ETF增量待核實(代號 TEXT,市場 TEXT,日期 TEXT,原因 TEXT,原始內容 TEXT,PRIMARY KEY(代號,市場,日期,原因))')
     conn.commit()
